@@ -1,0 +1,6 @@
+{
+  "checks": {
+    "unit": ["node", "--test", "demo/estimate.test.mjs"]
+  },
+  "timeoutMs": 30000
+}

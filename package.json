@@ -1,0 +1,15 @@
+{
+  "name": "change-review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs demo/estimate.test.mjs",
+    "demo:test": "node --test demo/estimate.test.mjs",
+    "review": "node src/cli.mjs serve",
+    "example": "node demo/review.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

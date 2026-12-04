@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>변경 검토</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#171717;background:white;font-family:system-ui,sans-serif;font-size:16px;line-height:1.7}main{max-width:1000px;margin:48px auto;padding:0 24px}h1{font-size:24px}h2{font-size:20px}h3{font-size:17px;margin:28px 0 8px}button,input,textarea{font:inherit}button{background:white;color:#171717;border:1px solid #333;padding:8px 16px;cursor:pointer}button:disabled{color:#777;border-color:#ccc;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #333;outline-offset:2px}input,textarea{display:block;width:100%;padding:10px;border:1px solid #777}label{display:block;margin-top:16px}article{padding:16px 0 36px;border-bottom:1px solid #aaa}pre{white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:1.6;background:#f5f5f5;padding:14px;max-height:360px;overflow:auto}code{word-break:break-all}p{margin:8px 0}.buttons{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.state{font-weight:700}#message{min-height:26px}details{margin:8px 0}ul{padding-left:22px}@media(max-width:600px){main{margin:24px auto;padding:0 16px}h1{font-size:21px}}
+</style>
+</head>
+<body><main>
+<h1>변경 검토</h1>
+<button id="refresh">새로고침</button>
+<p id="message" role="status"></p>
+<div id="content"></div>
+</main>
+<script>
+const csrf = '__TOKEN__';
+const names = {READY:'준비 완료',NEEDS_REVIEW:'검토 대기',MISSING:'검사 누락',STALE:'재실행 필요',FAILED:'검사 실패',HELD:'보류'};
+const message = document.querySelector('#message');
+const refresh = document.querySelector('#refresh');
+const content = document.querySelector('#content');
+function element(tag, text, parent) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+async function load() {
+  refresh.disabled = true;
+  try {
+    const response = await fetch('/api/decisions');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    content.replaceChildren();
+    if (!data.length) element('p','CLI의 add 명령으로 변경 이유를 등록하세요.',content);
+    for (const decision of data) render(decision);
+  } finally { refresh.disabled = false; }
+}
+function render(decision) {
+  const article = element('article',undefined,content);
+  element('h2',decision.id+' '+decision.title,article);
+  const state = element('p',names[decision.state],article);
+  state.className = 'state';
+  element('p',decision.requirement+' / 변경 이유 개정 '+decision.revision,article);
+  element('p',decision.reason,article);
+  if (decision.versions.length > 1) {
+    const versions = element('details', undefined, article);
+    element('summary', '이전 변경 이유 보기', versions);
+    for (const version of decision.versions.slice(0, -1).reverse()) {
+      element('h3', '개정 ' + version.revision + ' / ' + version.title, versions);
+      element('p', version.requirement + ' / ' + version.reason, versions);
+      element('p', version.files.join(', '), versions);
+    }
+  }
+  element('h3','관련 파일',article);
+  const files = element('ul',undefined,article);
+  for (const file of decision.files) element('li',file,files);
+  element('h3','현재 코드',article);
+  element('p','커밋 '+decision.commit,article);
+  element('code',decision.snapshot,article);
+  const manifest = element('details',undefined,article);
+  element('summary','검사 대상 파일 '+decision.manifest.length+'개',manifest);
+  element('pre',decision.manifest.map(item=>item.file+' '+item.hash).join('\n'),manifest);
+  element('h3','실행 기록',article);
+  if (!decision.runs.length) element('p','실행 기록이 없습니다.',article);
+  for (const run of [...decision.runs].reverse()) {
+    const detail = element('details',undefined,article);
+    element('summary',run.check+' / 종료 코드 '+run.code+' / '+run.at,detail);
+    element('p','명령 '+JSON.stringify(run.command),detail);
+    element('p','변경 이유 개정 '+run.revision,detail);
+    element('p','실행 전 '+run.before,detail);
+    element('p','실행 후 '+run.after,detail);
+    element('pre',run.log,detail);
+  }
+  element('h3','검토',article);
+  const form = element('form',undefined,article);
+  const personLabel = element('label','검토자',form);
+  const person = element('input',undefined,personLabel);
+  person.required = true;
+  person.maxLength = 100;
+  const noteLabel = element('label','확인한 내용',form);
+  const note = element('textarea',undefined,noteLabel);
+  note.required = true;
+  note.rows = 3;
+  note.maxLength = 3000;
+  const buttons = element('div',undefined,form);
+  buttons.className = 'buttons';
+  const eligible = ['READY','NEEDS_REVIEW','HELD'].includes(decision.state);
+  const approve = element('button','승인',buttons);
+  approve.type = 'submit';
+  approve.value = 'approve';
+  approve.disabled = !eligible;
+  const hold = element('button','보류',buttons);
+  hold.type = 'submit';
+  hold.value = 'hold';
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    approve.disabled = hold.disabled = true;
+    try {
+      const response = await fetch('/api/review',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':csrf},
+        body:JSON.stringify({id:decision.id,token:decision.token,action:event.submitter.value,reviewer:person.value,note:note.value})});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      message.textContent = event.submitter.value === 'approve' ? '검토 승인을 저장했습니다.' : '보류 의견을 저장했습니다.';
+      await load();
+    } catch (error) {
+      message.textContent = error.message;
+      approve.disabled = !eligible;
+      hold.disabled = false;
+    }
+  });
+  const history = element('details',undefined,article);
+  element('summary','이전 검토 '+decision.reviews.length+'건',history);
+  for (const item of [...decision.reviews].reverse()) {
+    element('p',item.reviewer+' / '+(item.action==='approve'?'승인':'보류')+' / '+item.at,history);
+    element('p',item.note,history);
+    element('code',item.snapshot,history);
+  }
+}
+refresh.addEventListener('click',()=>{message.textContent='';load().catch(error=>message.textContent=error.message);});
+load().catch(error=>message.textContent=error.message);
+</script></body></html>
